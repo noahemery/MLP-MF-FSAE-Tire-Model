@@ -1,17 +1,54 @@
-# Tire Model
+# FSAE Tire Model
 
-Pacejka Magic Formula fits to Calspan TTC Round 9 rig data (Project 2356,
-January 2022), for FSAE vehicle dynamics and lap simulation.
+Predicts the forces a race tire makes, so Formula Kentucky's lap simulation can use them. It fits Pacejka's Magic Formula, the standard set of tire force equations, to test rig data for six tires.
 
-## What Is Here
+![Two charts. Side force rises with slip angle and levels off, shown at three loads. Below, the error on an unseen tire: the neural network does worse than a model that ignores tire size in three of four force types.](docs/overview.png)
+
+*Drawn by [`docs/plot_readme.py`](docs/plot_readme.py). Tire data: Calspan Corporation and the FSAE Tire Test Consortium (TTC), Round 9.*
+
+## What We Found
+
+- **Tire size alone doesn't predict a new tire here.** I trained a neural network to predict the formula's parameters from tire size, then tested it on a tire it never saw. A model that ignores size did better in three of four force types. Six tires in three sizes aren't enough to learn the trend.
+- **So the team's module uses a separate fit for each tire.** `tire_predict.py` raises an error for a tire that wasn't tested, unless you ask for the rough fallback.
+- **Pressure is the best lead.** Each force fit mixes runs at 6 to 9 inflation pressures. Adding pressure to the overturning moment fit cut its error on held-out data from 10.1% to 8.2%.
+
+## Use It
+
+`tire_predict.py` needs only NumPy.
+
+```python
+import tire_predict as tp
+
+tp.lateral_force(F_z=800, slip_angle_deg=5, camber_deg=0,
+                 tire="16.0X7.5-10 R20 7.0")   # about 1765 N
+```
+
+[USAGE.md](USAGE.md) covers every function, units, and signs.
+
+## How Accurate It Is
+
+Only errors on held-out data count as results here. For overturning moment, the error averages 8.2% with pressure (5.5 to 10.8% across the six tires) and 10.1% without, as a share of the 95th percentile moment.
+
+The four force fits haven't been scored on held-out data yet. How closely they follow the data they were fitted to is in [USAGE.md](USAGE.md#accuracy). The weakest is combined side force.
+
+## Who Built What
+
+William Young wrote `magic.py`, the core physics. Noah Emery built what sits on top of it: the fitting pipeline, the neural network experiments, the overturning moment fit, and `tire_predict.py`.
+
+## Where Things Are
 
 | File | Purpose |
 |---|---|
-| `magic.py` | Canonical physics and the per-spec fitting blocks. Source of truth. |
-| `tire_model.py` | Standalone predictor. Parameter lists in it are stale, see below. |
-| `data_comber.py` | Earlier data handling utilities. |
-| `data/cornering_SI/` | Lateral rig runs, `.mat` signals paired with `.dat` metadata. |
-| `data/straight_SI/` | Longitudinal and combined-slip rig runs, same pairing. |
+| `tire_predict.py` | The module the team uses |
+| `magic.py` | The physics and the original fits |
+| `fit_pipeline.py` | Runs every fit from one configuration |
+| `train.py`, `sweep.py`, `mf_torch.py` | The neural network experiments |
+| `audit_literals.py`, `verify_mx.py` | Check that the pipeline still matches `magic.py` |
+| `analysis/` | Studies of pressure, overturning moment, and aligning torque |
+| `DECISIONS.md` | Why things are the way they are |
+| `tire_model.py` | Old, with outdated parameters. Don't use it. |
+
+# Reference
 
 ## Model Structure
 
@@ -28,8 +65,8 @@ enforcing the load and camber dependence of those intermediates.
 | Combined G_x | B_gx, C_gx, E_gx, S_hgx | RBX1-3, RCX1, REX1-2, RHX1 | 7 |
 | Combined G_y | B_gy, C_gy, E_gy, S_hgy, S_vgy | RBY1-4, RCY1, REY1-2, RHY1-2, RVY1-6 | 15 |
 
-Aligning torque and the Q-parameter family are developed separately and are not
-in this repo.
+Overturning moment is fitted for all six tires. Aligning torque has a first pass
+only and isn't in `tire_predict.py` yet. See `DECISIONS.md`.
 
 ## Tire Specs And Their Runs
 
@@ -95,12 +132,13 @@ means compound is confounded with size on that one tire.
 
 ## Running A Fit
 
-`magic.py` executes its fitting blocks at import time. Most are commented out
-because they were originally run one spec at a time. Uncomment the block you
-want, or use the config-driven pipeline once it exists.
+```bash
+pip install -r requirements.txt
+python run_baseline.py
+```
 
-The fits are not fast. Tolerances are set to `2.3e-16` with `max_nfev` at
-`1e8`, and each spec runs a per-segment first pass before the second pass.
+This runs all the fits in parallel. The 18 force fits took 31 minutes with 10
+workers. [RUNBOOK.md](RUNBOOK.md) covers the neural network runs.
 
 ## Known Issues
 
